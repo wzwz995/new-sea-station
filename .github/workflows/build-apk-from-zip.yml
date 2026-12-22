@@ -1,0 +1,88 @@
+
+name: Build Beyond the Blue APK from ZIP
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Find and extract source ZIP
+        shell: bash
+        run: |
+          ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No source ZIP found in repository."
+            exit 1
+          fi
+
+          echo "Using source: $ZIP_FILE"
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
+
+      - name: Locate Android project
+        shell: bash
+        run: |
+          PROJECT_DIR=$(find source -type f \( -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -printf '%h\n' | sort -u | head -1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found in ZIP."
+            echo "The ZIP must contain an Android Gradle project."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon clean assembleDebug
+          else
+            gradle --no-daemon clean assembleDebug
+          fi
+
+      - name: Find APK
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+          find "$PROJECT_DIR" -type f -name '*.apk' -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \;
+
+          if [ -z "$(ls -A "$GITHUB_WORKSPACE/apk-output")" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Beyond-the-Blue-Android-APK
+          path: apk-output/*.apk
+          if-no-files-found: error
