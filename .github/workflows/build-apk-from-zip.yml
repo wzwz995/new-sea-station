@@ -30,7 +30,7 @@ jobs:
           ZIP_FILE=$(find . -maxdepth 2 -type f -name '*.zip' -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No source ZIP found in repository."
+            echo "ERROR: No source ZIP found."
             exit 1
           fi
 
@@ -44,18 +44,29 @@ jobs:
           PROJECT_DIR=$(find source -type f \( -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' \) -printf '%h\n' | sort -u | head -1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project not found in ZIP."
-            echo "The ZIP must contain an Android Gradle project."
+            echo "ERROR: Android project not found."
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Found project: $PROJECT_DIR"
+          echo "Found: $PROJECT_DIR"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Fix Kotlin duplicate dependencies
+        shell: bash
+        run: |
+          cat > kotlin-fix.init.gradle <<'EOF'
+          allprojects {
+              configurations.configureEach {
+                  exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+                  exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+              }
+          }
+          EOF
 
       - name: Build APK
         shell: bash
@@ -64,16 +75,22 @@ jobs:
 
           if [ -f gradlew ]; then
             chmod +x gradlew
-            ./gradlew --no-daemon clean assembleDebug
+            ./gradlew --no-daemon \
+              -I "$GITHUB_WORKSPACE/kotlin-fix.init.gradle" \
+              clean assembleDebug
           else
-            gradle --no-daemon clean assembleDebug
+            gradle --no-daemon \
+              -I "$GITHUB_WORKSPACE/kotlin-fix.init.gradle" \
+              clean assembleDebug
           fi
 
       - name: Find APK
         shell: bash
         run: |
           mkdir -p "$GITHUB_WORKSPACE/apk-output"
-          find "$PROJECT_DIR" -type f -name '*.apk' -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \;
+
+          find "$PROJECT_DIR" -type f -name '*.apk' \
+            -exec cp {} "$GITHUB_WORKSPACE/apk-output/" \;
 
           if [ -z "$(ls -A "$GITHUB_WORKSPACE/apk-output")" ]; then
             echo "ERROR: APK was not generated."
